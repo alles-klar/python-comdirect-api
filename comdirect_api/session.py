@@ -260,8 +260,8 @@ class Session:
         response = self._get_authorized(
             f"https://api.comdirect.de/api/banking/v1/accounts/{accountid}/transactions?{parameters}")
 
-        return [comdirect_api.types.AccountTransaction(i) for i in response.json()["values"]], response.json()["paging"]
-
+        # return [comdirect_api.types.AccountTransaction(i) for i in response.json()["values"]], response.json()["paging"]
+        return [i for i in response.json()["values"]], response.json()["paging"]
     # --------------------------- DEPOT ----------------------------------------
 
     # GET /brokerage/clients/clientId/v3/depots

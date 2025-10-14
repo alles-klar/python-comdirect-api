@@ -34,6 +34,7 @@ TransactionType = {
     "INTEREST_DIVIDENDS": "Interest Dividends",
     "UNKNOWN": "Unknown",  # this happens with unbooked transactions
     "BANK_FEES": "Bank fees",
+    "CARD_TRANSACTION": "Card transaction",
     "XX1": "Saving Plan",
     "XX2": "Investment Saving",
     "XX3": "Bank fees",
@@ -178,7 +179,7 @@ class AccountTransaction():
         # The problem is that comdirect didn't document the keys.
         # Please report, if you learn what keys there are!
         if not (self.transactionType in TransactionType):
-            AssertionError(f"Transaction type {self.transactionType} with value {json['transactionType']['value']} is not suported yet. Please report it oder create a pull request.")
+            raise AssertionError(f"Transaction type {self.transactionType} with {json['transactionType']} is not suported yet. Please report it oder create a pull request.")
         self.valutaDate = json["valutaDate"]  # can be an invalid date!
 
     def __str__(self):
