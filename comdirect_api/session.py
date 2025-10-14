@@ -240,18 +240,27 @@ class Session:
         return comdirect_api.types.AccountBalance(response.json())
 
     # GET /banking/v2/accounts/{accountid}/transactions
-    # TODO: The filters do not yet work.
-    # see https://community.comdirect.de/t5/Website-Apps/Rest-API-Filter-Parameter/m-p/108710
     def account_get_transactions(self, accountid, transactionDirection="CREDIT_AND_DEBIT",
-                                 min_bookingdate=None, max_bookingdate=None, transactionState="BOTH"):
-        parameters = f"transactionDirection={transactionDirection}&transactionState={transactionState}"
-        if min_bookingdate:
-            parameters += f"&min-bookingdate={min_bookingdate}"
-        if max_bookingdate:
-            parameters += f"&min-bookingdate={max_bookingdate}"
+                                 min_booking_date=None, max_booking_date=None, transactionState="BOTH", paging_first=0, paging_count=20):
+        """
+        Args:
+            accountid (str): Account identifier
+            transactionState (str, optional): "BOTH", "BOOKED", or "NOTBOOKED". Defaults to "BOTH".
+            paging_count (int, optional): [description]. Defaults to 20.
+            paging_first (int, optional): Index of first returned transaction. Only possible for booked transactions
+                (transaction_state='BOOKED'). Defaults to 0.
+            min_booking_date (str, optional): min booking date in format YYYY-MM-DD. Defaults to None.
+            max_booking_date (str, optional): max booking date in format YYYY-MM-DD. Defaults to None.
+        """
+        parameters = f"transactionDirection={transactionDirection}&transactionState={transactionState}&paging-first={paging_first}&paging-count={paging_count}"
+        if min_booking_date:
+            parameters += f"&min-bookingDate={min_booking_date}"
+        if max_booking_date:
+            parameters += f"&max-bookingDate={max_booking_date}"
         response = self._get_authorized(
             f"https://api.comdirect.de/api/banking/v1/accounts/{accountid}/transactions?{parameters}")
-        return [comdirect_api.types.AccountTransaction(i) for i in response.json()["values"]]
+
+        return [comdirect_api.types.AccountTransaction(i) for i in response.json()["values"]], response.json()["paging"]
 
     # --------------------------- DEPOT ----------------------------------------
 

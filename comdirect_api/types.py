@@ -33,6 +33,7 @@ TransactionType = {
     "TRANSFER": "Transfer",
     "INTEREST_DIVIDENDS": "Interest Dividends",
     "UNKNOWN": "Unknown",  # this happens with unbooked transactions
+    "BANK_FEES": "Bank fees",
     "XX1": "Saving Plan",
     "XX2": "Investment Saving",
     "XX3": "Bank fees",
@@ -151,17 +152,37 @@ class AccountTransaction():
         self.newTransaction = json["newTransaction"]
         self.reference = json["reference"]
         self.remittanceInfo = json["remittanceInfo"]
+        # parse remittance info based on
+        # https://community.comdirect.de/t5/website-apps/restapi-4-2-3-accounttransaction-remittanceinfo-in-buchungstext/td-p/154362
+        self.bookingText = ""
+        self.bookingEndToEndRef = ""
+        l = len(self.remittanceInfo)
+        i = 0
+        if l < 37:
+            self.bookingText = self.remittanceInfo
+        if l >=37:
+            self.bookingText = self.remittanceInfo[2:37]
+            i = 37
+        if l >= i+37:
+            if self.remittanceInfo[i+2:i+16] != "End-to-End-Ref":
+                self.bookingText += self.remittanceInfo[i+2:i+37]
+                i += 37
+        if l >= i+19+37:
+            if self.remittanceInfo[i+2:i+16] == "End-to-End-Ref":
+                self.bookingEndToEndRef = self.remittanceInfo[i+19+2:i+19+37]
+        self.bookingText.strip()
+        self.bookingEndToEndRef.strip()
         self.remitter = json["remitter"]
         self.transactionType = json["transactionType"]["key"]
         # TODO: This will break if you have other transaction types.
         # The problem is that comdirect didn't document the keys.
         # Please report, if you learn what keys there are!
-        print(self.transactionType)
-        assert(self.transactionType in TransactionType)
+        if not (self.transactionType in TransactionType):
+            AssertionError(f"Transaction type {self.transactionType} with value {json['transactionType']['value']} is not suported yet. Please report it oder create a pull request.")
         self.valutaDate = json["valutaDate"]  # can be an invalid date!
 
     def __str__(self):
-        return f"{self.bookingDate} {self.amount} {self.transactionType}"
+        return f"{self.bookingDate} {self.amount} {self.transactionType} {self.bookingText}"
 
 
 # --------------------------- DEPOT ----------------------------------------
