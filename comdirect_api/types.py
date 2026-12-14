@@ -1,4 +1,5 @@
 import datetime
+import re
 import comdirect_api.utils
 from decimal import Decimal
 
@@ -117,6 +118,125 @@ class AccountBalance():
         return str(self.balance)
 
 
+BOOKED_REMITTANCE_WINDOW = 37
+NOTBOOKED_REMITTANCE_WINDOW = 35
+
+REMITTANCE_LABELS = {
+    "End-to-End-Ref.:": "end_to_end_reference",
+    "CORE / Mandatsref.:": "mandate_reference",
+    "COR1 / Mandatsref.:": "mandate_reference",
+    "B2B / Mandatsref.:": "mandate_reference",
+    "Gläubiger-ID:": "creditor_id",
+}
+
+REMITTANCE_METADATA_PATTERNS = (
+    re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}"),
+)
+
+REMITTANCE_METADATA_PREFIXES = (
+    "Karte Nr.",
+    "Kartenzahlung",
+    "comdirect ",
+)
+
+
+def _normalize_remittance_chunk(chunk):
+    """Strip a chunk and collapse internal whitespace like the web UI."""
+    return " ".join(chunk.split())
+
+
+def _looks_like_remittance_metadata(line):
+    """Return True for structured blocks that are not wrapped booking text."""
+    if any(pattern.match(line) for pattern in REMITTANCE_METADATA_PATTERNS):
+        return True
+    return line.startswith(REMITTANCE_METADATA_PREFIXES)
+
+
+def _split_remittance_info(remittance_info, booking_status):
+    width = (
+        NOTBOOKED_REMITTANCE_WINDOW
+        if booking_status == "NOTBOOKED"
+        else BOOKED_REMITTANCE_WINDOW
+    )
+    chunks = []
+    for i in range(0, len(remittance_info), width):
+        window = remittance_info[i:i + width]
+        if (
+            booking_status != "NOTBOOKED"
+            and len(window) >= 2
+            and window[:2].isdigit()
+        ):
+            chunks.append(window[2:])
+        else:
+            chunks.append(window)
+    return chunks
+
+
+def parse_remittance_info(remittance_info, booking_status="BOOKED"):
+    """Parse comdirect's fixed-width remittanceInfo into readable fields.
+
+    BOOKED transactions use 37-character windows: a two-digit marker
+    followed by 35 characters of content. NOTBOOKED transactions use
+    35-character windows without markers.
+
+    Returns a dict with:
+        lines: normalized booking text lines in display order
+        text: flattened booking text; hard-wrapped chunks are joined
+            without a space, separate metadata blocks with one
+        end_to_end_reference: value after the End-to-End-Ref.: label
+        mandate_reference: value after a Mandatsref.: label
+        creditor_id: value after the Gläubiger-ID: label
+    """
+    result = {
+        "lines": [],
+        "text": "",
+        "end_to_end_reference": None,
+        "mandate_reference": None,
+        "creditor_id": None,
+    }
+    if not remittance_info:
+        return result
+
+    chunks = _split_remittance_info(remittance_info, booking_status)
+    if booking_status == "NOTBOOKED":
+        result["lines"] = [
+            line for line in (
+                _normalize_remittance_chunk(chunk) for chunk in chunks
+            ) if line
+        ]
+        result["text"] = " ".join(result["lines"])
+        return result
+
+    parts = []
+    previous_hard_wrapped = False
+    index = 0
+    while index < len(chunks):
+        chunk = chunks[index]
+        line = _normalize_remittance_chunk(chunk)
+        label = REMITTANCE_LABELS.get(line)
+        if label and index + 1 < len(chunks):
+            result[label] = _normalize_remittance_chunk(chunks[index + 1])
+            previous_hard_wrapped = False
+            index += 2
+            continue
+        if line:
+            result["lines"].append(line)
+            if (
+                parts
+                and previous_hard_wrapped
+                and not _looks_like_remittance_metadata(line)
+            ):
+                parts[-1] += line
+            else:
+                parts.append(line)
+            previous_hard_wrapped = (
+                len(chunk.rstrip()) == NOTBOOKED_REMITTANCE_WINDOW
+            )
+        index += 1
+    result["text"] = " ".join(parts)
+    return result
+
+
 class AccountTransaction():
     """ create from JSON REST response
 
@@ -152,27 +272,16 @@ class AccountTransaction():
         self.endToEndReference = json["endToEndReference"]
         self.newTransaction = json["newTransaction"]
         self.reference = json["reference"]
-        self.remittanceInfo = json["remittanceInfo"]
-        # parse remittance info based on
-        # https://community.comdirect.de/t5/website-apps/restapi-4-2-3-accounttransaction-remittanceinfo-in-buchungstext/td-p/154362
-        self.bookingText = ""
-        self.bookingEndToEndRef = ""
-        l = len(self.remittanceInfo)
-        i = 0
-        if l < 37:
-            self.bookingText = self.remittanceInfo
-        if l >=37:
-            self.bookingText = self.remittanceInfo[2:37]
-            i = 37
-        if l >= i+37:
-            if self.remittanceInfo[i+2:i+16] != "End-to-End-Ref":
-                self.bookingText += self.remittanceInfo[i+2:i+37]
-                i += 37
-        if l >= i+19+37:
-            if self.remittanceInfo[i+2:i+16] == "End-to-End-Ref":
-                self.bookingEndToEndRef = self.remittanceInfo[i+19+2:i+19+37]
-        self.bookingText.strip()
-        self.bookingEndToEndRef.strip()
+        self.remittanceInfo = json.get("remittanceInfo") or ""
+        remittance = parse_remittance_info(
+            self.remittanceInfo,
+            self.bookingStatus
+        )
+        self.bookingTextLines = remittance["lines"]
+        self.bookingText = remittance["text"]
+        self.bookingEndToEndRef = remittance["end_to_end_reference"]
+        self.bookingMandateRef = remittance["mandate_reference"]
+        self.bookingCreditorId = remittance["creditor_id"]
         self.remitter = json["remitter"]
         self.transactionType = json["transactionType"]["key"]
         # TODO: This will break if you have other transaction types.
